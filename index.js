@@ -8,6 +8,9 @@ require('dotenv').config();
 const fs = require('fs');
 const util = require('util');
 const mongoose = require('mongoose');
+const { updateStartupStatus, updateShutdownStatus } = require('./musicdata/functions/startup-status.js');
+const { registerShutdown } = require('./musicdata/functions/shutdown.js');
+let startupStatusUpdate = Promise.resolve();
 
 process.on('unhandledRejection', (reason, p) => {
 	console.log(`UnhandledRejectionError : ${(reason)?.stack ?? util.inspect(reason)}`);
@@ -252,6 +255,12 @@ client.once('ready', async () => {
 		}
 	}
 
+	console.log('봇이 활성화됬다냐');
+	if (!shutdown.stopping) {
+		startupStatusUpdate = updateStartupStatus(devGuild, client.user.id);
+		await startupStatusUpdate;
+	}
+
 	//4-3. show current status of bot on console.
 	setInterval(async () => {
 		const voiceGuilds = [];
@@ -291,5 +300,20 @@ const dbName = encodeURIComponent(process.env.DBNAME);
 mongoose.connect(
   `mongodb+srv://${dbUser}:${dbPassword}@${dbHost}/${dbName}?retryWrites=true&w=majority`
 );
+const shutdown = registerShutdown({
+	notify: async () => {
+		console.log('봇 종료 상태를 업데이트하는 중이다냐...');
+		await startupStatusUpdate;
+		if (client.user) {
+			await updateShutdownStatus(client.guilds.cache.get(process.env.DEVGUILD_ID), client.user.id);
+		}
+	},
+	cleanup: async () => {
+		client.destroy();
+		await mongoose.disconnect();
+		console.log('봇이 종료됬다냐');
+	},
+});
+
 client.login(process.env.DISCORD_TOKEN);
 
