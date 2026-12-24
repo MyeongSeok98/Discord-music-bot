@@ -16,6 +16,7 @@ const { pushqueue, resolveRequest } = require('./pushqueue.js');
 const { prepareInParallel } = require('./parallel-preparation.js');
 const { getPlayerEmbed } = require('./updateplayer.js');
 const { waitForVoiceReady } = require('./voiceconnection.js');
+const { openAudioTestSource } = require('./audio-test-source.js');
 
 const youtube = require('./youtube.js');
 const scdl = require('soundcloud-downloader').default;
@@ -24,7 +25,7 @@ const scurlReg = /^https?:\/\/(soundcloud\.com|snd\.sc)\/(.*)$/;
 
 require('dotenv').config();
 
-async function streamTrigger(interaction, text, requestType, { allowMix = false } = {}){
+async function streamTrigger(interaction, text, requestType, { allowMix = false, audioTestMode } = {}){
     if (requestType !== 'command' && requestType !== 'player') return;
     const reply = message => requestType === 'command'
         ? interaction.editReply(message) : interaction.channel.send(message);
@@ -36,6 +37,9 @@ async function streamTrigger(interaction, text, requestType, { allowMix = false 
     }
     const server = serverInfoList.get(interaction.guild.id);
     const state = server.streamInfo;
+    if (audioTestMode && (server.queue.length || state.pendingRequests || state.audioPlayer)) {
+        return reply('곡 재생과 대기열이 끝난 뒤 오디오 테스트를 실행해 주세요.');
+    }
     const existingChannel = state.connection?.joinConfig?.channelId;
     if (state.connection?.state.status !== VoiceConnectionStatus.Destroyed && existingChannel && existingChannel !== memberChannel.id) {
         return reply(streamScript.alreadyStreaming.interpolate({ vc: '<#' + existingChannel + '>' }));
@@ -77,7 +81,13 @@ async function streamTrigger(interaction, text, requestType, { allowMix = false 
             }
             await waitForVoiceReady(connection);
             return connection;
-        }, () => resolveRequest(interaction, text, requestOptions));
+        }, () => audioTestMode ? {
+            audioTestMode,
+            title: audioTestMode === 'direct' ? '음질 테스트 · Opus 원본 통과' : '음질 테스트 · 기존 재인코딩',
+            duration: '00:08',
+            author: { name: '로컬 테스트 파일' },
+            request: { name: interaction.member.displayName, avatarURL: interaction.member.user.avatarURL() },
+        } : resolveRequest(interaction, text, requestOptions));
         if (generation !== state.requestGeneration) return reply('재생 준비 중 요청이 취소되었습니다.');
         if (typeof prepared.request === 'number' || !prepared.request) {
             return sendErrorMsg(interaction, prepared.request || 7);
@@ -87,10 +97,13 @@ async function streamTrigger(interaction, text, requestType, { allowMix = false 
         }
         state.currentCommandChannel = '<#' + interaction.channel.id + '>';
         server.playInfo.recentChannel = interaction.channel;
-        const message = await pushqueue(interaction, text, prepared.request);
+        const message = audioTestMode
+            ? { content: prepared.request.title }
+            : await pushqueue(interaction, text, prepared.request);
+        if (audioTestMode) server.queue.push(prepared.request);
         committed = true;
         state.temporaryConnection = false;
-        if (server.queue.length === 1) message.content = '곡을 추가했습니다. 오디오를 준비하고 있습니다.';
+        if (!audioTestMode && server.queue.length === 1) message.content = '곡을 추가했습니다. 오디오를 준비하고 있습니다.';
         if (requestType === 'command') await interaction.editReply(message);
         server.queueChanged();
         if (!state.audioPlayer && server.queue.length) await startStream(interaction, server);
@@ -152,7 +165,8 @@ async function startStream(interaction, server){
 			return;
 		}
 
-		if (server.queue.length) switch(server.playInfo.loopcode){
+		if (server.queue[0]?.audioTestMode) server.queue.shift();
+		else if (server.queue.length) switch(server.playInfo.loopcode){
 			case 0:
 				server.queue.shift();
 				break;
@@ -266,21 +280,25 @@ async function getSongStream(interaction, server){
     let source;
     try {
         const isYoutube = yturlReg.test(track.url);
-        if (isYoutube) {
+        if (track.audioTestMode) {
+            source = await openAudioTestSource(track.audioTestMode, controller.signal);
+        } else if (isYoutube) {
             source = await state.prefetch?.take(track);
             if (!current()) { source?.stream.destroy(); return null; }
             console.log('[prefetch ' + server.guild.id + '] ' + (source ? 'hit' : 'miss'));
             if (!source) source = await youtube.stream(track.url, { signal: controller.signal });
         } else source = await scdl.download(track.url);
         if (!current()) { (source?.stream || source)?.destroy?.(); return null; }
-        const resource = createAudioResource(isYoutube ? source.stream : source, {
-            inlineVolume: true, ...(isYoutube ? { inputType: source.type } : {})
+        const hasStreamType = isYoutube || Boolean(track.audioTestMode);
+        const resource = createAudioResource(hasStreamType ? source.stream : source, {
+            inlineVolume: track.audioTestMode !== 'direct',
+            ...(hasStreamType ? { inputType: source.type } : {})
         });
-        resource.volume.setVolume(server.playInfo.volume);
+        resource.volume?.setVolume(track.audioTestMode ? 1 : server.playInfo.volume);
         state.audioResource = resource;
         player.play(resource);
         state.connection.subscribe(player);
-        server.previousqueue.unshift(track);
+        if (!track.audioTestMode) server.previousqueue.unshift(track);
         return true;
     } catch (error) {
         (source?.stream || source)?.destroy?.();
@@ -299,7 +317,7 @@ const { ytsearchGetInfo, ytRelatedGetInfo } = require('./search.js');
 async function autosearchPush(interaction, server){
 	const seed = server.queue[0];
 	const generation = server.streamInfo.requestGeneration;
-	if (!seed) return;
+	if (!seed || seed.audioTestMode) return;
 
 	await interaction.channel?.send('유튜브에서 추천 영상 찾는 중...');
 

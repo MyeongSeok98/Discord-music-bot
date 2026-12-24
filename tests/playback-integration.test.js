@@ -18,6 +18,7 @@ const song = id => ({ title: id, url: `https://youtu.be/${id}`, duration: '00:05
 // queue lifecycle, prefetch cache and connection readiness code together.
 function harness({ lookup = async text => song(text), open = async () => audio(), choose } = {}) {
   const players = [], calls = [], errors = [];
+  const resourceOptions = [];
   const guild = { id: 'test', members: { me: { voice: { channel: null } } }, voiceAdapterCreator: {} };
   const server = new musicFunctions(guild);
   const connection = new EventEmitter();
@@ -55,7 +56,11 @@ function harness({ lookup = async text => song(text), open = async () => audio()
         player.stop = () => { if (player.state.status === 'idle') return false; player.state.resource?.playStream.destroy(); player.set('idle'); return true; };
         players.push(player); return player;
       },
-      createAudioResource: stream => ({ playStream: stream, playbackDuration: 0, volume: { setVolume() {} } })
+      createAudioResource: (stream, options) => {
+        const volume = options.inlineVolume ? { setVolume: level => { volume.level = level; } } : undefined;
+        resourceOptions.push(options);
+        return { playStream: stream, playbackDuration: 0, volume };
+      }
     },
     'discord.js': { Interaction },
     './pushqueue.js': {
@@ -63,6 +68,9 @@ function harness({ lookup = async text => song(text), open = async () => audio()
       pushqueue: async (i, text, resolved) => { server.queue.push(resolved); server.queueChanged(); return { content: 'queued' }; }
     },
     './youtube.js': youtube,
+    './audio-test-source.js': {
+      openAudioTestSource: async (mode) => ({ stream: new PassThrough(), type: mode === 'direct' ? 'webm/opus' : 'arbitrary' })
+    },
     './updateplayer.js': { getPlayerEmbed: () => ({ content: 'player' }) },
     './search.js': { ytsearchGetInfo: async () => 5, ytRelatedGetInfo: async () => 5 }
   };
@@ -76,11 +84,34 @@ function harness({ lookup = async text => song(text), open = async () => audio()
     require: name => dependencies[name] || realRequire(name),
     console: { log() {}, error: (...args) => errors.push(args) }
   }, { filename });
-  return { server, connection, calls, players, errors, interaction,
+  return { server, connection, calls, players, errors, interaction, resourceOptions,
     play: (text, options, requestType = 'command') => module.exports.streamTrigger(interaction, text, requestType, options),
     cleanup: () => { if (connection.state.status === 'connecting') connection.set('ready'); server.enterstop(); }
   };
 }
+
+test('local audio test uses matching gain and bypasses the encoder only in direct mode', async t => {
+  for (const mode of ['reencode', 'direct']) {
+    const h = harness({ lookup: () => assert.fail('Audio test must use the local file') });
+    t.after(h.cleanup);
+    h.interaction.member.displayName = 'Listener';
+    h.interaction.member.user = { avatarURL: () => null };
+    const task = h.play('', { audioTestMode: mode });
+    await tick();
+    h.connection.set('ready');
+    await task;
+    assert.deepEqual(h.errors, []);
+    assert.equal(h.players[0].state.status, 'playing');
+    assert.equal(h.calls.length, 0);
+    assert.equal(h.resourceOptions[0].inlineVolume, mode === 'reencode');
+    assert.equal(h.resourceOptions[0].inputType, mode === 'direct' ? 'webm/opus' : 'arbitrary');
+    assert.equal(h.server.streamInfo.audioResource.volume?.level, mode === 'reencode' ? 1 : undefined);
+    h.server.playInfo.loopcode = 1;
+    h.players[0].stop();
+    await tick();
+    assert.equal(h.server.queue.length, 0);
+  }
+});
 
 test('real request pipeline overlaps lookup with voice and only queues after Ready', async t => {
   const lookup = deferred(); let started = false;

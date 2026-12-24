@@ -9,6 +9,7 @@ const scurlReg = /^https?:\/\/(soundcloud\.com|snd\.sc)\/(.*)$/;
 
 function getPlayerEmbed(server){
 
+	const audioTestMode = server.queue[0]?.audioTestMode;
 	let queuelist = '<여기에 대기 중인 노래가 표시된다냐>';
 	if(server.queue.length > 1){
 		queuelist = '';
@@ -29,7 +30,7 @@ function getPlayerEmbed(server){
 			content: queuelist,
 			embeds: [
 				new MessageEmbed({
-					author: {
+					author: audioTestMode ? { name: '로컬 테스트 파일' } : {
 						name: `${server.queue[0].author.name}`,
 						icon_url: `${server.queue[0].author.thumbnail}`,
 						url: `${server.queue[0].author.channelURL}`,
@@ -38,14 +39,14 @@ function getPlayerEmbed(server){
 					color: process.env.DEFAULT_COLOR,
 					description: 
 					`${server.playInfo.playStatus[server.playInfo.playStatusCode]} | ` + 
-					`${server.playInfo.loopmode[server.playInfo.loopcode]} | 🔉 : ${Math.round(server.playInfo.volume * 100)}%` + '\n' +
+					`${server.playInfo.loopmode[server.playInfo.loopcode]} | 🔉 : ${audioTestMode ? '테스트 음량' : Math.round(server.playInfo.volume * 100) + '%'}` + '\n' +
 					`⏳ 러닝타임: 현재 ${server.queue[0].duration} | 전체 ${getTimestamp(totalSongDuration(server.queue))}` + '\n' +
 					`🎵 스트리밍 <#${server.streamInfo.connection.joinConfig.channelId}> | ` +
 					`명령어 ${server.streamInfo.commandChannel != '0' ? server.streamInfo.commandChannel : server.streamInfo.currentCommandChannel}`,
 					url: server.queue[0].url,
-					image: {url: server.queue[0].thumbnail},
+					image: audioTestMode ? undefined : {url: server.queue[0].thumbnail},
 					footer:{
-						text: `requested by ${server.queue[0].request.name} | ${scurlReg.test(server.queue[0].url) ? 'Soundcloud' : 'Youtube'}`,
+						text: `requested by ${server.queue[0].request.name} | ${audioTestMode ? '로컬 파일' : scurlReg.test(server.queue[0].url) ? 'Soundcloud' : 'Youtube'}`,
 						icon_url: server.queue[0].request.avatarURL,
 					}
 				})
