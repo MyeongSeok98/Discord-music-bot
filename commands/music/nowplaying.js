@@ -22,6 +22,9 @@ module.exports = {
 		
 		const curtime = getTimestamp(parseInt(server.streamInfo.audioResource.playbackDuration / 1000));
 		const queue = server.queue;
+		if (queue[0].audioTestMode) {
+			return interaction.editReply(`${queue[0].title} | ${curtime} / ${queue[0].duration}`);
+		}
 		const author = queue[0].author;
 		if(!author.thumbnail){
 			try{

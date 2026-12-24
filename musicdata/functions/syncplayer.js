@@ -256,6 +256,7 @@ async function syncPlayerChannel(guildId){
 				break;
 
 			case 'volumereduce':
+				if (server.queue[0]?.audioTestMode) break;
 				server.playInfo.volume = 
 					(server.playInfo.volume - 0.1 <= 0) ? 0
 					: server.playInfo.volume - 0.1;
@@ -263,6 +264,7 @@ async function syncPlayerChannel(guildId){
 				break;
 
 			case 'volumeincrease':
+				if (server.queue[0]?.audioTestMode) break;
 				server.playInfo.volume = 
 					(server.playInfo.volume + 0.1 >= 1) ? 1
 					: server.playInfo.volume + 0.1;

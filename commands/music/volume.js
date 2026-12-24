@@ -26,6 +26,9 @@ module.exports = {
 		}
 				
 
+		if (server.queue[0]?.audioTestMode) {
+			return interaction.editReply('비교 중에는 테스트 음량을 고정해요. 디스코드에서 봇의 사용자 볼륨을 조절해 주세요.');
+		}
 		await server.volume(interaction.options.getInteger('volume')) ? 
 			interaction.editReply(defaultMusicCommandScript.volset.interpolate({
 				size: `${interaction.options.getInteger('volume')}`
